@@ -1,0 +1,21 @@
+# Build artifacts
+Makefile
+Makefile.old
+MYMETA.json
+MYMETA.yml
+pm_to_blib
+blib/
+
+# XS compilation
+*.o
+*.bs
+*.so
+*.def
+*.exp
+*.bso
+*.base
+SegmentedEnvelope.c
+
+# Distribution
+Math-SegmentedEnvelope-*.tar.gz
+Math-SegmentedEnvelope-*/

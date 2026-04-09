@@ -1,279 +1,530 @@
 package Math::SegmentedEnvelope;
 # ABSTRACT: create/manage/evaluate segmented (curved) envelope
-use Moo;
-use Clone 'clone';
-use Carp;
-use List::Util 'sum';
-use constant PI => 4 * atan2(1, 1);
-use Exporter::Easy (OK => ['env']);
-use namespace::autoclean;
+use strict;
+use warnings;
 
-has def => ( is => 'ro', default => sub {  # random by default
-    my $size = int rand(5) + 3;
-    my $level = shift->border_level;
-    [ 
-        [$level->[0], map(rand, (0) x $size), $level->[1]],
-        [normalize_sum(map rand() + 0.2, (0) x ($size + 1))],
-        [map { (rand(2) + 1) * (int(rand(2))? 1 : -1) } (0) x ($size + 1)] 
-    ];
-});
-has border_level => is => rw => default => sub {   # default border level for start and end
-    [ (rand)x2 ]
-} => coerce => sub {
-     ref($_[0]) eq 'ARRAY' ? $_[0] : [($_[0])x2];
-};
-has is_morph => ( is => 'rw' );
-has morpher => (  is => 'rw', default => sub { sub { sin( $_[0] * PI / 2 ) ** 2 } } );
-has is_hold => ( is => 'rw' );
-has is_fold_over => ( is => 'rw' );
-has is_wrap_neg => ( is => 'rw' );
+our $VERSION = '0.02';
 
-has _duration => ( is => 'rw' );
-has _segments => ( is => 'rw' );
-has _current_segment => ( is => 'rw', default => sub { 0 } );
-has _level_diff => ( is => 'rw' );
-has _is_neg => ( is => 'rw' );
-has _is_asc => ( is => 'rw' );
-has _past_segment => ( is => 'rw', default => sub { -1 } );
-has _passed_segments_duration => ( is => 'rw', default => sub { 0 } );
+require XSLoader;
+XSLoader::load('Math::SegmentedEnvelope', $VERSION);
+
+use Exporter 'import';
+our @EXPORT_OK = qw(env adsr asr perc concat);
 
 sub env { __PACKAGE__->new(@_) }
 
-sub BUILDARGS {
-    my ( $class, @args ) = @_;
-    unshift @args, "def" if @args % 2 == 1;
-    return { @args };
-};
-
-sub BUILD {
-    my ($self) = @_;
-    croak "size mismatch in envelope definition" if 
-        @{$self->def->[0]} != @{$self->def->[1]}  + 1 
-            || @{$self->def->[0]} != @{$self->def->[2]} + 1
-                || @{$self->def->[1]} != @{$self->def->[2]};
-    $self->_duration(sum(@{$self->def->[1]}));
-    $self->_segments(scalar@{$self->def->[1]});
-}
-
-sub clean {
-    my ($self) = @_;
-    $self->_duration(sum(@{$self->def->[1]}));
-    $self->_segments(scalar@{$self->def->[1]});
-    $self->_current_segment(0);
-    $self->_past_segment(-1);
-}
-
 sub evaluator {
-    my ($self) = @_;
-    sub { $self->at(@_) };
+    my $self = shift;
+    return sub { $self->at(@_) };
 }
 
-sub at {
-    my ($self, $t) = @_;
-    $t = $self->wrap_pos($t);
-    my ($pd,$i,$d) = (
-        $self->_passed_segments_duration,
-        $self->_current_segment
-    );
-    while ($t < $pd && $i > 0) { $pd -= $self->def->[1]->[--$i] } # backward
-    $i == 0 ? $pd = 0 : $t -= $pd;  # remove duration of passed segments
-    while ($i < $self->_segments) { # forward - determine segment and cache it for next time
-        $d = $self->def->[1]->[$i]; # set current segment duration + error
-        if ($t > $d && $i != $self->_segments - 1) { # t passed this segment, so remove this segment duration
-            $t -= $d; $pd += $d; $i++; next;
-        } else {  # $t is in current segment
-            $t = $d if $t > $d;
-            $i = $self->update_current_segment($i) unless $i == $self->_past_segment; last;
+sub adsr {
+    my $class = @_ && !ref($_[0]) && $_[0] eq __PACKAGE__ ? shift : __PACKAGE__;
+    my ($attack, $decay, $sustain, $release, %opts) = @_;
+
+    $attack  //= 0.1;
+    $decay   //= 0.1;
+    $sustain //= 0.7;
+    $release //= 0.3;
+
+    my $peak         = $opts{peak} // 1.0;
+    my $sustain_time = $opts{sustain_time} // 0.5;
+    my $attack_curve  = $opts{attack_curve} // 2;
+    my $decay_curve   = $opts{decay_curve} // -2;
+    my $release_curve = $opts{release_curve} // -2;
+
+    my $sustain_level = $peak * $sustain;
+
+    my $def = [
+        [0, $peak, $sustain_level, $sustain_level, 0],
+        [$attack, $decay, $sustain_time, $release],
+        [$attack_curve, $decay_curve, 1, $release_curve],
+    ];
+
+    $class->new($def, %opts);
+}
+
+sub perc {
+    my $class = @_ && !ref($_[0]) && $_[0] eq __PACKAGE__ ? shift : __PACKAGE__;
+    my ($attack, $decay, %opts) = @_;
+
+    $attack //= 0.01;
+    $decay  //= 0.5;
+
+    my $peak         = $opts{peak} // 1.0;
+    my $attack_curve = $opts{attack_curve} // 2;
+    my $decay_curve  = $opts{decay_curve} // -3;
+
+    my $def = [
+        [0, $peak, 0],
+        [$attack, $decay],
+        [$attack_curve, $decay_curve],
+    ];
+
+    $class->new($def, %opts);
+}
+
+sub asr {
+    my $class = @_ && !ref($_[0]) && $_[0] eq __PACKAGE__ ? shift : __PACKAGE__;
+    my ($attack, $sustain_time, $release, %opts) = @_;
+
+    $attack       //= 0.1;
+    $sustain_time //= 0.5;
+    $release      //= 0.3;
+
+    my $peak          = $opts{peak} // 1.0;
+    my $attack_curve  = $opts{attack_curve} // 2;
+    my $release_curve = $opts{release_curve} // -2;
+
+    my $def = [
+        [0, $peak, $peak, 0],
+        [$attack, $sustain_time, $release],
+        [$attack_curve, 1, $release_curve],
+    ];
+
+    $class->new($def, %opts);
+}
+
+sub concat {
+    my $class = @_ && !ref($_[0]) && $_[0] eq __PACKAGE__ ? shift : __PACKAGE__;
+    my @envelopes = @_;
+
+    return $class->new() unless @envelopes;
+    return $envelopes[0] if @envelopes == 1;
+
+    my (@levels, @durs, @curves);
+
+    for my $i (0 .. $#envelopes) {
+        my $e = $envelopes[$i];
+        my $def = $e->def;
+
+        my @e_levels = @{$def->[0]};
+        my @e_durs   = @{$def->[1]};
+        my @e_curves = @{$def->[2]};
+
+        if ($i == 0) {
+            # First envelope: take all levels
+            push @levels, @e_levels;
+        } else {
+            # Subsequent envelopes: skip first level (use last from previous)
+            push @levels, @e_levels[1 .. $#e_levels];
         }
+
+        push @durs,   @e_durs;
+        push @curves, @e_curves;
     }
-    # print "r:$i\tt:$t\td:$d\tp:$pd";
-    $self->_passed_segments_duration($pd) if $pd != $self->_passed_segments_duration;
-    $self->_current_segment($i) if $i != $self->_current_segment;
-    abs( # result value
-        $self->wrap_value(abs(( $self->_is_neg ? $d - $t : $t ) / $d))
-        ** abs($self->def->[2]->[$i])
-        * $self->_is_asc
-        + $self->_is_neg
-    ) * $self->_level_diff + $self->def->[0]->[$i];
-    #print "\t$t\n"; $t;
+
+    $class->new([[@levels], [@durs], [@curves]]);
 }
 
-sub wrap_value {
+sub scale {
+    my ($self, $factor) = @_;
+    $factor //= 1.0;
+
+    my $def = $self->def;
+    my @levels = map { $_ * $factor } @{$def->[0]};
+
+    ref($self)->new([[@levels], [@{$def->[1]}], [@{$def->[2]}]]);
+}
+
+sub reverse {
     my ($self) = @_;
-    $self->is_morph ? $self->morpher->($_[1]) : $_[1]; # value smooth or whatever    
+
+    my $def = $self->def;
+    my @levels = reverse @{$def->[0]};
+    my @durs   = reverse @{$def->[1]};
+    my @curves = map { -$_ } reverse @{$def->[2]};
+
+    ref($self)->new([[@levels], [@durs], [@curves]]);
 }
 
-sub wrap_pos {
-    my ($self,$t) = @_;
-    my $total = $self->_duration;
-    if ($self->is_hold) {
-        $t > 0 ? ( $t > $total ? $total : $t ) : 0
-    } else {
-        my $at = abs($t);
-        if ($at > $total) {
-            if  ($self->is_fold_over && int($at/$total) % 2 == ( $t < 0 && $self->is_wrap_neg ? 0 : 1 )) { #fold
-                ( 1 - ( ($at / $total) - int($at / $total) ) ) * $total;
-            } else { # wrap
-                ( ($at / $total) - int($at / $total) ) * $total;
-            }
-        } else { $at }
-    };
+sub delay {
+    my ($self, $time) = @_;
+    $time //= 0;
+    return $self if $time <= 0;
+
+    my $def = $self->def;
+    my $start_level = $def->[0][0];
+
+    my @levels = ($start_level, @{$def->[0]});
+    my @durs   = ($time, @{$def->[1]});
+    my @curves = (1, @{$def->[2]});
+
+    ref($self)->new([[@levels], [@durs], [@curves]]);
 }
 
-sub update_current_segment {
-    my ($self, $i) = @_;
-    $i = $self->_current_segment(defined($i) ? $i : ());
-    $self->_level_diff($self->level($i+1) - $self->level($i));
-    $self->_is_neg($self->curve($i) < 0 ? 1 : 0);
-    $self->_is_asc($self->_level_diff < 0 || $self->_is_neg ? -1 : 1);
-    $self->_past_segment($i);
-}
+sub blend {
+    my ($self, $other, $mix, %opts) = @_;
+    $mix //= 0.5;
 
-sub level {
-    my $self = shift;
-    my $r = $self->def_part_value(0, @_);
-    $self->update_current_segment if @_ > 1 && abs($self->_current_segment - ($_[0] >= 0 ? $_[0] : $self->_segments + $_[0])) <= 1;
-    $r;
-}
+    my $segments = $opts{segments} // 32;
+    my $duration = $opts{duration} // $self->duration;
 
-sub levels { 
-    my $self = shift;
-    my @r = $self->def_part(0, @_);
-    $self->update_current_segment if @_ > 0;
-    @r;
-}
+    # Sample both envelopes and blend
+    my $s1 = $self->static;
+    my $s2 = $other->static;
+    my $d1 = $self->duration;
+    my $d2 = $other->duration;
 
-sub dur {
-    my $self = shift;
-    my $r = $self->def_part_value(1, @_);
-    $self->clean if @_ > 1;
-    $r;
-}
+    my @levels;
+    my @durs;
+    my @curves;
 
-sub durs {
-    my $self = shift;
-    my @r = $self->def_part(1, @_);
-    $self->clean if @_ > 1;
-    @r;    
-}
-
-sub duration { shift->_duration }
-sub segments { shift->_segments }
-
-sub curve {
-    my $self = shift;
-    my $r = $self->def_part_value(2, @_);
-    $self->update_current_segment if @_ > 1 && $self->_current_segment == $_[0];
-    $r;
-}
-
-sub curves { 
-    my $self = shift;
-    my @r = $self->def_part(2, @_);
-    $self->update_current_segment if @_ > 0;
-    @r;
-}
-
-sub def_part {
-    my ($self, $p, @values) = @_;
-    (@values == @{$self->def->[$p]} ? $self->def->[$p] = [@values] : carp "size mismatch against initial definition") if @values;
-    @{$self->def->[$p]};
-}
-
-sub def_part_value {
-    my ($self, $p, $at, $value) = @_;
-    croak "no such index '$at' in definition part '$p'" if !defined($at) || !exists($self->def->[$p]->[$at]);
-    $self->def->[$p]->[$at] = $value if $value;
-    $self->def->[$p]->[$at];
-}
-
-sub static { # make immutable evaluator from current params
-    my ($self) = @_;
-    my ($lev, $dur, $cur, $is_smooth, $is_hold, $is_fold_over, $is_wrap_neg, $total) = (
-        [$self->levels], [$self->durs], [$self->curves], $self->is_morph && clone($self->morpher),
-        $self->is_hold, $self->is_fold_over, $self->is_wrap_neg, $self->duration
-    );
-    my ($i, $pd, $cs, $level_diff, $is_asc, $is_neg, $d) = (0, 0, -1); # segment index and its data
-    my $segment_data = sub { 
-        $level_diff = $lev->[$i+1] - $lev->[$i];
-        $is_neg = $cur->[$i] < 0 ? 1 : 0;
-        $is_asc = $level_diff < 0 || $is_neg ? -1 : 1;
-        $cs = $i;
-    };
-    my $wrap_value = $is_smooth ? ( ref($is_smooth) eq 'CODE' ? $is_smooth : sub { sin( PI / 2 * $_[0] ) } ) : sub { $_[0] }; # value smooth or whatever
-    my $wrap_pos = $is_hold ? sub {
-        $_[0] > 0 ? ( $_[0] > $total ? $total : $_[0] ) : 0;
-    } : sub {
-        my $t = abs($_[0]);
-        if ($t > $total) { #fold
-            if ($is_fold_over && int($t/$total) % 2 == ($_[0] < 0 && $is_wrap_neg ? 0 : 1)) {
-                (1 - (($t / $total) - int( $t / $total ))) * $total;
-            } else { # wrap
-                (($t / $total) - int( $t / $total )) * $total;
-            }
-        } else { $t }
-    };
-    my $last_segment = @$dur - 1;
-    sub {
-        my $t = $wrap_pos->($_[0]);
-        while ($t < $pd && $i > 0) { $pd -= $dur->[--$i] } # backward
-        $i == 0 ? $pd = 0 : $t -= $pd;  # remove duration of passed segments
-        while ($i <= $last_segment) { # forward - determine segment and cache it for next tiem
-            $d = $dur->[$i]; # set current segment duration
-            if ($t > $d && $i != $last_segment) { # t passed this segment, so remove this segment duration
-                $t -= $d; $pd += $d; $i++; next;
-            } else {  # $t is in current segment
-                $t = $d if $t > $d;
-                $segment_data->() unless $i == $cs; last;
-            }
-        }
-        #print "r:$i\tt:$t\td:$d\tp:$pd";
-        abs( # result value
-            $wrap_value->(( $is_neg ? ($d - $t) : $t ) / $d)
-            ** abs($cur->[$i])
-            * $is_asc
-            + $is_neg
-        ) * $level_diff + $lev->[$i];
-        #print "\t$t\n"; $t;
+    my $seg_dur = $duration / $segments;
+    for my $i (0 .. $segments) {
+        my $t = $i * $seg_dur;
+        my $t1 = $d1 > 0 ? ($t / $duration) * $d1 : 0;
+        my $t2 = $d2 > 0 ? ($t / $duration) * $d2 : 0;
+        my $v1 = $s1->($t1);
+        my $v2 = $s2->($t2);
+        push @levels, $v1 * (1 - $mix) + $v2 * $mix;
     }
+
+    for my $i (0 .. $segments - 1) {
+        push @durs, $seg_dur;
+        push @curves, 1;  # Linear interpolation between sampled points
+    }
+
+    ref($self)->new([[@levels], [@durs], [@curves]]);
 }
 
-sub table { # create lookup table of specified size, loops and range
-    my ($self, $size, $loop, $from, $to) = @_;
-    $size ||= 1024;
-    $loop ||= 1;
-    $from ||= 0;
-    $to   ||= $self->duration;
-    croak "table size should be >= 1" if $size <= 0;
-    my $s = $self->static;
-    my $range = $to - $from;
-    my $lp = $loop / $size;
-    my $p;
-    map { 
-        $p = $_ * $lp;
-        $s->($from + $range * ($p - int $p));
-    } 0..$size-1;
-}
+package Math::SegmentedEnvelope::Static;
 
-sub normalize_duration {
-    my ($self) = @_;
-    $self->durs(normalize_sum($self->durs));
-    $self;
-}
-
-sub normalize_sum {
-    my $s = sum@_;
-    map $_/$s, @_;
-}
-
-# TODO utility methods
-sub stack {} # concat?
-sub blend {}
-sub delay {}
-# TODO some usual envelopes
-sub adsr {}
-sub asr {}
-sub cutoff {}
-sub perc {}
+use overload '&{}' => sub {
+    my $self = shift;
+    return sub { $self->call(@_) };
+}, fallback => 1;
 
 1;
+
+__END__
+
+=head1 NAME
+
+Math::SegmentedEnvelope - create/manage/evaluate segmented (curved) envelope
+
+=head1 SYNOPSIS
+
+    use Math::SegmentedEnvelope 'env';
+
+    # Create random envelope
+    my $e = env();
+
+    # Create with explicit definition
+    my $e = env(
+        [
+            [0, 1, 0.8, 0.7, 0],      # levels (N+1 values)
+            [0.1, 0.2, 0.4, 0.3],     # durations (N values)
+            [1, 2, 1, -3]             # curves (N values, negative = ease-out)
+        ],
+        is_morph => 1,
+        is_fold_over => 1
+    );
+
+    # Evaluate at time t
+    my $value = $e->at(0.5);
+
+    # Get static evaluator (closure) for performance
+    my $s = $e->static;
+    my $value = $s->(0.5);
+
+    # Generate lookup table
+    my @table = $e->table(1024);
+
+=head1 DESCRIPTION
+
+Math::SegmentedEnvelope creates and evaluates segmented envelopes with curved
+segments. Useful for audio synthesis, animation, or any application requiring
+smooth interpolation between control points.
+
+=head1 METHODS
+
+=head2 new
+
+    my $e = Math::SegmentedEnvelope->new(%options);
+    my $e = Math::SegmentedEnvelope->new($def, %options);
+
+Create a new envelope. If no definition is provided, a random envelope is generated.
+
+Options:
+
+=over 4
+
+=item def
+
+Array reference containing [levels, durations, curves].
+
+=item is_morph
+
+Apply smoothing function (default sine-based) to curve interpolation.
+
+=item is_hold
+
+Clamp time to [0, duration] range.
+
+=item is_fold_over
+
+Mirror/fold time when exceeding duration.
+
+=item is_wrap_neg
+
+Affect negative time wrapping behavior.
+
+=item morpher
+
+Custom morpher code reference. Default is sin(t * PI/2)^2.
+
+=item border_level
+
+Default border level for start/end of random envelopes. Scalar or [start, end] array.
+
+=back
+
+=head2 at($t)
+
+Evaluate envelope at time $t. Returns the interpolated value.
+
+=head2 static
+
+Returns a static evaluator closure that captures the current envelope state.
+More efficient for repeated evaluation as it avoids method call overhead.
+
+    my $s = $e->static;
+    my $value = $s->(0.5);
+
+=head2 table($size, $loop, $from, $to)
+
+Generate a lookup table. Returns list of $size values.
+
+=head2 level($idx, [$value])
+
+Get/set level at index.
+
+=head2 levels([@values])
+
+Get/set all levels.
+
+=head2 dur($idx, [$value])
+
+Get/set duration at index.
+
+=head2 durs([@values])
+
+Get/set all durations.
+
+=head2 curve($idx, [$value])
+
+Get/set curve at index.
+
+=head2 curves([@values])
+
+Get/set all curves.
+
+=head2 duration
+
+Returns total duration.
+
+=head2 segments
+
+Returns number of segments.
+
+=head2 normalize_duration
+
+Normalize durations to sum to 1.0.
+
+=head2 clean
+
+Reset internal cached state.
+
+=head2 def
+
+Returns the envelope definition as [levels, durations, curves].
+
+=head2 scale($factor)
+
+Returns a new envelope with all levels multiplied by $factor.
+
+    my $louder = $e->scale(2.0);   # Double all levels
+    my $quieter = $e->scale(0.5);  # Halve all levels
+
+=head2 reverse
+
+Returns a new envelope with reversed direction. The levels and durations are
+reversed, and curve signs are flipped to maintain the same shape characteristics.
+
+    my $reversed = $e->reverse;
+
+=head2 delay($time)
+
+Returns a new envelope with a delay (hold at initial level) prepended.
+
+    my $delayed = $e->delay(0.5);  # 500ms delay before envelope starts
+
+=head2 blend($other, $mix, %opts)
+
+Returns a new envelope that blends this envelope with another.
+
+    my $blended = $e1->blend($e2, 0.5);  # 50/50 mix
+
+Parameters:
+
+=over 4
+
+=item * $other - The envelope to blend with
+
+=item * $mix - Blend ratio, 0.0 = all self, 1.0 = all other (default: 0.5)
+
+=back
+
+Options:
+
+=over 4
+
+=item * segments - Number of segments in output envelope (default: 32)
+
+=item * duration - Duration of output envelope (default: self's duration)
+
+=back
+
+Both envelopes are resampled and time-stretched to the output duration.
+
+=head1 EXPORTED FUNCTIONS
+
+=head2 env
+
+Shortcut for Math::SegmentedEnvelope->new().
+
+=head2 adsr($attack, $decay, $sustain, $release, %opts)
+
+Create an ADSR (Attack-Decay-Sustain-Release) envelope.
+
+    use Math::SegmentedEnvelope 'adsr';
+
+    my $e = adsr(0.1, 0.2, 0.7, 0.5);  # A=0.1s, D=0.2s, S=70%, R=0.5s
+
+Parameters:
+
+=over 4
+
+=item * $attack - Attack time (default: 0.1)
+
+=item * $decay - Decay time (default: 0.1)
+
+=item * $sustain - Sustain level as fraction of peak, 0-1 (default: 0.7)
+
+=item * $release - Release time (default: 0.3)
+
+=back
+
+Options:
+
+=over 4
+
+=item * peak - Peak level (default: 1.0)
+
+=item * sustain_time - Duration of sustain phase (default: 0.5)
+
+=item * attack_curve - Curve for attack segment (default: 2)
+
+=item * decay_curve - Curve for decay segment (default: -2)
+
+=item * release_curve - Curve for release segment (default: -2)
+
+=back
+
+Also accepts standard envelope options (is_morph, is_hold, etc.).
+
+=head2 perc($attack, $decay, %opts)
+
+Create a percussive envelope (fast attack, exponential decay to zero).
+
+    use Math::SegmentedEnvelope 'perc';
+
+    my $e = perc(0.01, 0.3);  # 10ms attack, 300ms decay
+
+Parameters:
+
+=over 4
+
+=item * $attack - Attack time (default: 0.01)
+
+=item * $decay - Decay time (default: 0.5)
+
+=back
+
+Options:
+
+=over 4
+
+=item * peak - Peak level (default: 1.0)
+
+=item * attack_curve - Curve for attack (default: 2)
+
+=item * decay_curve - Curve for decay (default: -3)
+
+=back
+
+Also accepts standard envelope options (is_morph, is_hold, etc.).
+
+=head2 asr($attack, $sustain_time, $release, %opts)
+
+Create an ASR (Attack-Sustain-Release) envelope. Unlike ADSR, there is no decay
+phase - the envelope goes directly to peak and holds there.
+
+    use Math::SegmentedEnvelope 'asr';
+
+    my $e = asr(0.1, 0.5, 0.3);  # A=0.1s, S=0.5s, R=0.3s
+
+Parameters:
+
+=over 4
+
+=item * $attack - Attack time (default: 0.1)
+
+=item * $sustain_time - Sustain duration at peak level (default: 0.5)
+
+=item * $release - Release time (default: 0.3)
+
+=back
+
+Options:
+
+=over 4
+
+=item * peak - Peak/sustain level (default: 1.0)
+
+=item * attack_curve - Curve for attack segment (default: 2)
+
+=item * release_curve - Curve for release segment (default: -2)
+
+=back
+
+Also accepts standard envelope options (is_morph, is_hold, etc.).
+
+=head2 concat(@envelopes)
+
+Concatenate multiple envelopes into a single envelope.
+
+    use Math::SegmentedEnvelope qw(perc asr concat);
+
+    my $e1 = perc(0.01, 0.2);
+    my $e2 = asr(0.1, 0.3, 0.2);
+    my $combined = concat($e1, $e2);
+
+The envelopes are joined end-to-end. The end level of each envelope becomes
+the start level of the transition to the next envelope.
+
+Also works as a class method:
+
+    my $combined = Math::SegmentedEnvelope->concat($e1, $e2, $e3);
+
+=head1 AUTHOR
+
+Yegor Korablev E<lt>egor@cpan.orgE<gt>
+
+=head1 LICENSE
+
+This is free software; you can redistribute it and/or modify it under
+the same terms as Perl itself.
+
+=cut
