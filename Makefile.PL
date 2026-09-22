@@ -2,6 +2,12 @@ use strict;
 use warnings;
 use ExtUtils::MakeMaker;
 
+# dlopen is in libc on *BSD/macOS, needs -ldl on Linux
+my $dl_lib = '';
+if ($^O !~ /^(?:openbsd|freebsd|netbsd|darwin|dragonfly)$/) {
+    $dl_lib = '-ldl';
+}
+
 WriteMakefile(
     NAME             => 'Math::SegmentedEnvelope',
     VERSION_FROM     => 'lib/Math/SegmentedEnvelope.pm',
@@ -17,9 +23,22 @@ WriteMakefile(
         'Test::More' => '0',
     },
     XS               => { 'SegmentedEnvelope.xs' => 'SegmentedEnvelope.c' },
-    OBJECT           => 'SegmentedEnvelope$(OBJ_EXT)',
-    LIBS             => [''],
+    OBJECT           => 'SegmentedEnvelope$(OBJ_EXT) tinyexpr$(OBJ_EXT) morpher_jit$(OBJ_EXT)',
+    LIBS             => ["-lm $dl_lib"],
     DEFINE           => '',
     INC              => '-I.',
     clean            => { FILES => 'Math-SegmentedEnvelope-* SegmentedEnvelope.c' },
+    META_MERGE       => {
+        'meta-spec' => { version => 2 },
+        resources => {
+            repository => {
+                type => 'git',
+                url  => 'https://github.com/vividsnow/Math-SegmentedEnvelope.git',
+                web  => 'https://github.com/vividsnow/Math-SegmentedEnvelope',
+            },
+            bugtracker => {
+                web => 'https://github.com/vividsnow/Math-SegmentedEnvelope/issues',
+            },
+        },
+    },
 );

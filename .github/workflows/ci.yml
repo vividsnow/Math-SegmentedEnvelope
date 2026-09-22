@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+    branches: [ master, main ]
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Perl ${{ matrix.perl }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest ]
+        perl:
+          - '5.40'
+          - '5.38'
+          - '5.36'
+          - '5.32'
+          - '5.28'
+          - '5.20'
+          - '5.14'
+          - '5.10'
+        include:
+          - os: macos-latest
+            perl: '5.38'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Perl
+        uses: shogo82148/actions-setup-perl@v1
+        with:
+          perl-version: ${{ matrix.perl }}
+
+      - name: Install dependencies
+        run: |
+          cpanm --notest --installdeps . || true
+
+      - name: Build
+        run: |
+          perl Makefile.PL
+          make
+
+      - name: Run test suite
+        run: |
+          make test
+
+      - name: Test distribution package
+        if: matrix.os == 'ubuntu-latest' && matrix.perl == '5.38'
+        run: |
+          make distcheck
+          make disttest
