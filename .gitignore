@@ -18,6 +18,7 @@ blib/
 SegmentedEnvelope.c
 
 # Distribution
+MANIFEST.bak
 Math-SegmentedEnvelope-*.tar.gz
 Math-SegmentedEnvelope-*/
 

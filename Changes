@@ -1,4 +1,6 @@
-0.03
+Revision history for Math-SegmentedEnvelope
+
+0.03  2026-09-23
     - High-performance C XS engine rewrite with fast segment caching
     - TinyExpr formula support with JIT compilation (x86-64 / TCC)
     - Constructors: adsr(), asr(), perc(), spline() (Catmull-Rom)
@@ -14,5 +16,9 @@
       psychoacoustics, 3D raymarching, laser art, cymatics, physics, kinematics,
       robotics, aerospace, and multi-dimensional envelopes
 
-0.02 - fix default morpher and border levels for random generator
-0.01 - fixing POD and tests
+0.02  2013-02-23
+    - fix default morpher and border levels for random generator
+
+0.01  2012-07-26
+    - fixing POD and tests
+

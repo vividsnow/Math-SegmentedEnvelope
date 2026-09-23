@@ -1050,6 +1050,14 @@ C<STORABLE_freeze> and C<STORABLE_thaw> hooks:
 
 For JSON or custom storage, use L</to_hash> and L</from_hash>.
 
+=head2 STORABLE_freeze
+
+Internal hook for L<Storable> serialization. Returns a frozen scalar representation of the envelope.
+
+=head2 STORABLE_thaw
+
+Internal hook for L<Storable> deserialization. Restores envelope state from frozen data.
+
 =head1 EXPORTED FUNCTIONS
 
 =head2 env(...)

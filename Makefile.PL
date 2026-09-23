@@ -40,5 +40,19 @@ WriteMakefile(
                 web => 'https://github.com/vividsnow/Math-SegmentedEnvelope/issues',
             },
         },
+        no_index => {
+            directory => [ 'bench', 'eg', 'examples', 't' ],
+            file      => [ 'bench/PurePerl.pm' ],
+        },
+        provides => {
+            'Math::SegmentedEnvelope' => {
+                file    => 'lib/Math/SegmentedEnvelope.pm',
+                version => '0.03',
+            },
+            'Math::SegmentedEnvelope::Static' => {
+                file    => 'lib/Math/SegmentedEnvelope.pm',
+                version => '0.03',
+            },
+        },
     },
 );
