@@ -47,6 +47,7 @@ jobs:
         with:
           perl-version: ${{ matrix.perl }}
           multi-thread: ${{ matrix.threads }}
+          distribution: strawberry
 
       - name: Install dependencies
         run: cpanm --notest --installdeps .

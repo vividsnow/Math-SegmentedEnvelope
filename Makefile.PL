@@ -12,6 +12,9 @@ if ($^O !~ /^(?:openbsd|freebsd|netbsd|darwin|dragonfly|MSWin32)$/) {
 my $module  = 'lib/Math/SegmentedEnvelope.pm';
 my $version = MM->parse_version($module);
 
+my %test_requires = ('Test::More' => '0.96');
+my $has_test_requires = eval { ExtUtils::MakeMaker->VERSION(6.64); 1 };
+
 WriteMakefile(
     NAME             => 'Math::SegmentedEnvelope',
     VERSION_FROM     => $module,
@@ -19,13 +22,11 @@ WriteMakefile(
     AUTHOR           => 'Yegor Korablev <egor@cpan.org>',
     LICENSE          => 'perl_5',
     MIN_PERL_VERSION => '5.010',
-    PREREQ_PM        => {},
+    PREREQ_PM        => $has_test_requires ? {} : \%test_requires,
     CONFIGURE_REQUIRES => {
         'ExtUtils::MakeMaker' => '0',
     },
-    TEST_REQUIRES => {
-        'Test::More' => '0.96',
-    },
+    $has_test_requires ? (TEST_REQUIRES => \%test_requires) : (),
     XS               => { 'SegmentedEnvelope.xs' => 'SegmentedEnvelope.c' },
     OBJECT           => 'SegmentedEnvelope$(OBJ_EXT) tinyexpr$(OBJ_EXT) morpher_jit$(OBJ_EXT)',
     LIBS             => [$^O eq 'MSWin32' ? '' : "-lm $dl_lib"],

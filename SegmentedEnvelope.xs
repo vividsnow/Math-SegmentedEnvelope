@@ -734,14 +734,14 @@ static void set_morpher_formula(SegmentedEnvelope *env, const char *formula, STR
 /* Drand01 does not seed itself the way Perl's rand does */
 static void ensure_seeded(pTHX) {
     if (!PL_srand_called) {
-        U32 seed;
+        U32 value;
 #ifdef PERL_SRAND_OVERRIDE_GET
         if (PL_srand_override)
-            PERL_SRAND_OVERRIDE_GET(seed);
+            PERL_SRAND_OVERRIDE_GET(value);
         else
 #endif
-        seed = Perl_seed(aTHX);
-        (void)seedDrand01((Rand_seed_t)seed);
+        value = Perl_seed(aTHX);
+        (void)seedDrand01((Rand_seed_t)value);
         PL_srand_called = TRUE;
     }
 }
