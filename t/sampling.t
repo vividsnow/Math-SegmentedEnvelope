@@ -1,6 +1,6 @@
 use strict;
 use warnings;
-use Test::More;
+use Test::More 0.96;
 use Scalar::Util qw(blessed reftype);
 use Math::SegmentedEnvelope qw(env perc bundle);
 

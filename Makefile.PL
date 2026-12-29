@@ -24,7 +24,7 @@ WriteMakefile(
         'ExtUtils::MakeMaker' => '0',
     },
     TEST_REQUIRES => {
-        'Test::More' => '0',
+        'Test::More' => '0.96',
     },
     XS               => { 'SegmentedEnvelope.xs' => 'SegmentedEnvelope.c' },
     OBJECT           => 'SegmentedEnvelope$(OBJ_EXT) tinyexpr$(OBJ_EXT) morpher_jit$(OBJ_EXT)',

@@ -24,6 +24,7 @@ jobs:
           - '5.20'
           - '5.14'
           - '5.10'
+        threads: [ false ]
         include:
           - os: ubuntu-latest
             perl: '5.40'
@@ -33,12 +34,10 @@ jobs:
             threads: true
           - os: macos-latest
             perl: '5.38'
+            threads: false
           - os: windows-latest
             perl: '5.40'
             threads: true
-    defaults:
-      run:
-        shell: bash
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -47,20 +46,18 @@ jobs:
         uses: shogo82148/actions-setup-perl@v1
         with:
           perl-version: ${{ matrix.perl }}
-          multi-thread: ${{ matrix.threads || false }}
+          multi-thread: ${{ matrix.threads }}
 
       - name: Install dependencies
-        run: |
-          cpanm --notest --installdeps . || true
+        run: cpanm --notest --installdeps .
 
       - name: Build
         run: |
           perl Makefile.PL
-          $(perl -MConfig -e 'print $Config{make}')
+          ${{ runner.os == 'Windows' && 'gmake' || 'make' }}
 
       - name: Run test suite
-        run: |
-          $(perl -MConfig -e 'print $Config{make}') test
+        run: ${{ runner.os == 'Windows' && 'gmake' || 'make' }} test
 
       - name: Test distribution package
         if: matrix.os == 'ubuntu-latest' && matrix.perl == '5.38' && !matrix.threads

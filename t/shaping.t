@@ -1,6 +1,6 @@
 use strict;
 use warnings;
-use Test::More;
+use Test::More 0.96;
 use Math::SegmentedEnvelope qw(env adsr perc from_samples);
 
 { package My::Envelope; our @ISA = 'Math::SegmentedEnvelope'; }
