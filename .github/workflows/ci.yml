@@ -50,7 +50,9 @@ jobs:
           distribution: strawberry
 
       - name: Install dependencies
-        run: cpanm --notest --installdeps .
+        run: |
+          cpanm --notest Test::More~0.96
+          cpanm --notest --installdeps .
 
       - name: Build
         run: |
