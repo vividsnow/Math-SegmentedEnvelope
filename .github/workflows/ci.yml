@@ -9,7 +9,7 @@ on:
 
 jobs:
   test:
-    name: Perl ${{ matrix.perl }} on ${{ matrix.os }}
+    name: Perl ${{ matrix.perl }}${{ matrix.threads && ' threaded' || '' }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -25,8 +25,20 @@ jobs:
           - '5.14'
           - '5.10'
         include:
+          - os: ubuntu-latest
+            perl: '5.40'
+            threads: true
+          - os: ubuntu-latest
+            perl: '5.10'
+            threads: true
           - os: macos-latest
             perl: '5.38'
+          - os: windows-latest
+            perl: '5.40'
+            threads: true
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -35,6 +47,7 @@ jobs:
         uses: shogo82148/actions-setup-perl@v1
         with:
           perl-version: ${{ matrix.perl }}
+          multi-thread: ${{ matrix.threads || false }}
 
       - name: Install dependencies
         run: |
@@ -43,14 +56,14 @@ jobs:
       - name: Build
         run: |
           perl Makefile.PL
-          make
+          $(perl -MConfig -e 'print $Config{make}')
 
       - name: Run test suite
         run: |
-          make test
+          $(perl -MConfig -e 'print $Config{make}') test
 
       - name: Test distribution package
-        if: matrix.os == 'ubuntu-latest' && matrix.perl == '5.38'
+        if: matrix.os == 'ubuntu-latest' && matrix.perl == '5.38' && !matrix.threads
         run: |
           make distcheck
           make disttest
